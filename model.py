@@ -132,6 +132,76 @@ class Rhythm(Automaton):
                          self.TRANSITIONS, name="Rhythm")
 
 
+
+
+# Helpers for pitch naming
+# Letters excluding O/o (reserved for silence), in order A B C D ...
+_UPPER = [c for c in "ABCDEFGHIJKLMNPQRSTUVWXYZ"]  # 25 letters, no O
+_LOWER = [c for c in "abcdefghijklmnpqrstuvwxyz"]  # 25 letters, no o
+
+def _pitch_symbols(n: int) -> list[tuple[str, str]]:
+    """
+    Return [(attack_symbol, continuation_symbol), ...] for n pitches.
+    Uses (A/a, B/b, ...) for n <= 25, else (x1/c1, x2/c2, ...).
+    """
+    if n <= 25:
+        return [(_UPPER[i], _LOWER[i]) for i in range(n)]
+    return [(f"x{i+1}", f"c{i+1}") for i in range(n)]
+
+
+class Melody(Automaton):
+    """
+    Melodies over n pitches, at most 1 simultaneously active.
+
+    States: o, A, a, ..., Z, z  (2n+1 states)
+    where upper case letters mean attack and lower case letter mean continuation
+
+    Transitions:
+      o  -> o, A, ..., Z
+      A  -> o, A, a, ..., Z, z
+      a  -> o, A, a, ..., Z, z
+
+    Words cannot start with lower case.
+    """
+
+    def __init__(self, n_pitches: int):
+        self.n_pitches = n_pitches
+        pairs = _pitch_symbols(n_pitches)
+        states = ["o"] + [s for X, c in pairs for s in (X, c)]
+        size = 2 * n_pitches + 1
+
+        attack_idx = [1 + 2 * i for i in range(n_pitches)]
+        cont_idx = [2 + 2 * i for i in range(n_pitches)]
+
+        # start from all-ones, then zero out invalid continuations:
+        # c_i is only reachable from X_i or c_i itself
+        M = sp.ones(size, size)
+        for ci in cont_idx:
+            for j in range(size):
+                if j not in (ci - 1, ci):
+                    M[ci, j] = 0
+
+        # o and attacks are valid starts; continuations are not
+        v0 = sp.zeros(size, 1)
+        v0[0] = 1
+        for ai in attack_idx:
+            v0[ai] = 1
+
+        # transitions for generation
+        transitions = {("__start__", "o"): ["o"]}
+        transitions |= {("__start__", X): [X] for X, _ in pairs}
+        transitions |= {("o", "o"): ["o"]}
+        transitions |= {("o", X): [X] for X, _ in pairs}
+        for X, c in pairs:
+            for src in (X, c):
+                transitions[(src, "o")] = ["o"]
+                transitions |= {(src, X2): [X2] for X2, _ in pairs}
+                transitions[(src, c)] = [c]
+
+        super().__init__(M, v0, states, states[:], transitions,
+                         name=f"Melody(n={n_pitches})")
+
+
 if __name__ == "__main__":
     from display import print_automaton, matrix_str
 
@@ -142,8 +212,20 @@ if __name__ == "__main__":
     print(matrix_str(r.reduce([["o"], ["c", "x"]])))
 
     l = 3
-    print(f"\n=== All words of length {l} ===")
+    print(f"\n=== Rhythm: all words of length {l} ===")
     words = list(r.generate(l))
+    print(f"  {len(words)} words:")
+    for w in words:
+        print("   ", " ".join(w))
+
+    print()
+    n_letters = 3
+    l = 2
+    melody = Melody(n_letters)
+    print_automaton(melody)
+
+    print(f"\n=== Melody({n_letters}): all words of length {l} ===")
+    words = list(melody.generate(l))
     print(f"  {len(words)} words:")
     for w in words:
         print("   ", " ".join(w))
